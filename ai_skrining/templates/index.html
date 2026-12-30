@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ECG &amp; Respiration AI Monitor — Puskesmas / Klinik</title>
+  <style>
+    :root {
+      --bg: #060b14;
+      --surface: #0d1526;
+      --surface-2: #121d33;
+      --border: rgba(148, 163, 184, 0.14);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --ecg: #22c55e;
+      --ecg-glow: rgba(34, 197, 94, 0.28);
+      --resp: #38bdf8;
+      --resp-glow: rgba(56, 189, 248, 0.25);
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --green-bg: rgba(34, 197, 94, 0.12);
+      --yellow-bg: rgba(245, 158, 11, 0.14);
+      --red-bg: rgba(239, 68, 68, 0.16);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    /* App Shell: Full Viewport 100vh */
+    .shell {
+      display: grid;
+      grid-template-rows: 52px 1fr 124px;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Top Clinical Bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      background: #09101f;
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--ecg);
+      box-shadow: 0 0 10px var(--ecg);
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .patient-chip {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 340px;
+    }
+    .patient-chip strong { color: var(--text); }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--resp);
+      white-space: nowrap;
+    }
+    .pill.live { color: var(--ecg); border-color: rgba(34, 197, 94, 0.35); }
+    .pill.offline { color: var(--red); border-color: rgba(239, 68, 68, 0.35); }
+
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: #1a2946; border-color: rgba(148, 163, 184, 0.35); }
+    .btn-start { background: #0f766e; border-color: #14b8a6; color: #fff; }
+    .btn-start:hover { background: #115e59; }
+    .btn-stop { background: #991b1b; border-color: #ef4444; color: #fff; }
+    .btn-stop:hover { background: #7f1d1d; }
+
+    /* Main Monitor Workspace: Waveforms (Left 72%) + Big Vitals (Right 28%) */
+    .monitor-main {
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      gap: 12px;
+      padding: 12px 16px;
+      min-height: 0;
+    }
+    @media (max-width: 980px) {
+      .monitor-main { grid-template-columns: 1fr 240px; }
+    }
+
+    /* Left: Dual Waveform Stack (ECG 68% height, RESP 32% height) */
+    .wave-stack {
+      display: grid;
+      grid-template-rows: 2.2fr 1fr;
+      gap: 10px;
+      min-height: 0;
+    }
+    .wave-panel {
+      position: relative;
+      background: #080f1d;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .wave-header {
+      position: absolute;
+      top: 10px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .wave-tag {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .wave-tag.ecg { color: var(--ecg); }
+    .wave-tag.resp { color: var(--resp); }
+    .wave-meta {
+      font-size: 11px;
+      color: var(--muted);
+      background: rgba(6, 11, 20, 0.72);
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Right: Big Vital Numerics Column */
+    .vitals-col {
+      display: grid;
+      grid-template-rows: 1.55fr 1fr 0.95fr;
+      gap: 10px;
+      min-height: 0;
+    }
+    .vital-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      overflow: hidden;
+    }
+    .vital-card.hr-card { border-top: 3px solid var(--ecg); }
+    .vital-card.rr-card { border-top: 3px solid var(--resp); }
+    .vital-card.ai-card { border-top: 3px solid var(--amber); }
+
+    .vital-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .heart-icon {
+      width: 18px;
+      height: 18px;
+      fill: var(--ecg);
+      transition: transform 0.12s ease;
+    }
+    .heart-icon.beat { transform: scale(1.32); }
+
+    .vital-num-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin: 2px 0;
+    }
+    .hr-num {
+      font-size: 74px;
+      font-weight: 800;
+      line-height: 1;
+      color: var(--ecg);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.03em;
+    }
+    .rr-num {
+      font-size: 52px;
+      font-weight: 800;
+      line-height: 1;
+      color: var(--resp);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+    .vital-unit {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .vital-sub {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .vital-sub strong { color: var(--text); font-weight: 600; }
+
+    .ai-pred-main {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text);
+      margin-top: 4px;
+    }
+    .ai-conf-bar {
+      height: 6px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .ai-conf-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--ecg);
+      transition: width 0.25s ease;
+    }
+
+    /* Bottom Strip: Triage Banner + AI Beat Breakdown */
+    .bottom-bar {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 12px;
+      padding: 0 16px 12px;
+      min-height: 0;
+    }
+    .triage-strip {
+      background: var(--green-bg);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      border-left: 5px solid var(--ecg);
+      border-radius: 10px;
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .triage-strip.KUNING {
+      background: var(--yellow-bg);
+      border-color: rgba(245, 158, 11, 0.4);
+      border-left-color: var(--amber);
+    }
+    .triage-strip.MERAH {
+      background: var(--red-bg);
+      border-color: rgba(239, 68, 68, 0.45);
+      border-left-color: var(--red);
+    }
+    .triage-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+    .triage-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+    .triage-strip.HIJAU .triage-title { color: #4ade80; }
+    .triage-strip.KUNING .triage-title { color: #fbbf24; }
+    .triage-strip.MERAH .triage-title { color: #f87171; }
+    .triage-timer {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+      background: rgba(6, 11, 20, 0.55);
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+    .triage-desc { font-size: 12px; color: #cbd5e1; margin: 2px 0; }
+    .triage-rec { font-size: 12px; font-weight: 600; color: #fff; margin: 2px 0 0; }
+
+    .beat-strip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+    }
+    .beat-strip-title {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .beat-pills {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+    .bp {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 8px;
+      text-align: center;
+    }
+    .bp .k { font-size: 11px; font-weight: 700; color: var(--muted); }
+    .bp .v { font-size: 16px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+    .bp .p { font-size: 10px; color: var(--muted); }
+    .bp.abn.has { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.14); }
+    .bp.abn.has .v { color: #fca5a5; }
+
+    /* Slide-over Settings & Patient Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.6);
+      backdrop-filter: blur(3px);
+      display: none;
+      z-index: 40;
+    }
+    .drawer-backdrop.open { display: block; }
+    .drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 340px;
+      max-width: 92vw;
+      background: #0b1324;
+      border-right: 1px solid var(--border);
+      padding: 18px;
+      overflow-y: auto;
+      z-index: 50;
+      transform: translateX(-100%);
+      transition: transform 0.22s ease;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer h2 {
+      margin: 0 0 14px;
+      font-size: 15px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .drawer h3 {
+      margin: 16px 0 8px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--resp);
+    }
+    .drawer label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin: 8px 0 4px;
+    }
+    .drawer input, .drawer select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+    }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+
+    /* Clean Clinical White A4 Print Report */
+    .print-only { display: none; }
+    @media print {
+      html, body { background: #fff !important; color: #0f172a !important; overflow: visible !important; height: auto !important; }
+      .shell, .drawer, .drawer-backdrop { display: none !important; }
+      .print-only { display: block !important; padding: 20px; font-family: "Segoe UI", sans-serif; }
+      .pr-head { border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; }
+      .pr-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+      .pr-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; }
+      .pr-triage { border: 1px solid #94a3b8; border-left: 6px solid #15803d; padding: 12px; border-radius: 6px; margin: 12px 0; }
+      .pr-triage.KUNING { border-left-color: #ca8a04; }
+      .pr-triage.MERAH { border-left-color: #dc2626; }
+      .pr-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+      .pr-table th, .pr-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Top Clinical Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="brandDot"></span>
+        <span class="brand-title">AI ECG &amp; RESP MONITOR</span>
+        <span class="patient-chip" id="topPatient">Pasien: <strong>-</strong> &bull; RM: -</span>
+      </div>
+      <div class="top-actions">
+        <span id="modelBadge" class="pill">Model AI...</span>
+        <span id="connBadge" class="pill live">Simulasi</span>
+        <button class="btn-start" id="btnStartTop" onclick="startSession()">&#9654; Mulai Skrining</button>
+        <button class="btn-stop" onclick="stopSession()">&#9632; Stop</button>
+        <button onclick="toggleDrawer()">&#9881; Pasien &amp; Sumber</button>
+        <button onclick="printReport()">Cetak / PDF</button>
+        <button onclick="toggleFullscreen()" id="btnFs">&#x26F6; Layar Penuh</button>
+      </div>
+    </header>
+
+    <!-- Main Monitor Area -->
+    <main class="monitor-main">
+      <!-- Left: ECG (Primary Focus) + Respiration (Secondary) Waveforms -->
+      <section class="wave-stack">
+        <div class="wave-panel">
+          <div class="wave-header">
+            <div class="wave-tag ecg"><span>&#9829;</span> LEAD II &bull; ECG (125 Hz)</div>
+            <div class="wave-meta" id="ecgStatusMeta">25 mm/s &bull; Notch 50 Hz &bull; Live</div>
+          </div>
+          <canvas id="ecgCanvas"></canvas>
+        </div>
+
+        <div class="wave-panel">
+          <div class="wave-header">
+            <div class="wave-tag resp"><span>&#8767;</span> RESPIRATION &bull; IMPEDANCE (ADS1292R)</div>
+            <div class="wave-meta" id="respStatusMeta">Normal (12–20 RPM)</div>
+          </div>
+          <canvas id="respCanvas"></canvas>
+        </div>
+      </section>
+
+      <!-- Right: Large Clinical Numerics -->
+      <aside class="vitals-col">
+        <!-- Heart Rate Hero Card -->
+        <div class="vital-card hr-card">
+          <div class="vital-top">
+            <span>Heart Rate (HR)</span>
+            <svg class="heart-icon" id="heartIcon" viewBox="0 0 24 24">
+              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+            </svg>
+          </div>
+          <div class="vital-num-row">
+            <span class="hr-num" id="valBpm">--</span>
+            <span class="vital-unit">BPM</span>
+          </div>
+          <div class="vital-sub">
+            <span>R-R Interval: <strong id="valRr">-- ms</strong></span>
+            <span id="hrZoneLabel" style="color:var(--ecg); font-weight:700;">--</span>
+          </div>
+        </div>
+
+        <!-- Respiration Card -->
+        <div class="vital-card rr-card">
+          <div class="vital-top">
+            <span>Respiration Rate (RR)</span>
+            <span style="color:var(--resp);">CH1 ADS1292R</span>
+          </div>
+          <div class="vital-num-row">
+            <span class="rr-num" id="valRpm">--</span>
+            <span class="vital-unit">RPM</span>
+          </div>
+          <div class="vital-sub">
+            <span>PRQ (HR/RR): <strong id="valPrq">--</strong></span>
+            <span id="rrZoneLabel" style="color:var(--resp); font-weight:700;">--</span>
+          </div>
+        </div>
+
+        <!-- AI Beat Classification Card -->
+        <div class="vital-card ai-card">
+          <div class="vital-top">
+            <span>Klasifikasi AI (MIT-BIH)</span>
+            <span id="valBeatConf" style="color:#fbbf24;">--%</span>
+          </div>
+          <div class="ai-pred-main" id="valBeat">Menunggu detak...</div>
+          <div class="ai-conf-bar"><div class="ai-conf-fill" id="confFill"></div></div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Strip: Triage + 5-Class MIT-BIH Counter -->
+    <footer class="bottom-bar">
+      <div class="triage-strip HIJAU" id="triageBox">
+        <div class="triage-head">
+          <span class="triage-title" id="triageTitle">TRIAGE: HIJAU — SIAP SKRINING</span>
+          <span class="triage-timer" id="timerText">Siap (30s)</span>
+        </div>
+        <div class="triage-desc" id="triageReasons">Klik "Mulai Skrining" untuk memulai evaluasi 30/60 detik.</div>
+        <div class="triage-rec" id="triageRec">Tekan "Pasien &amp; Sumber" untuk mengisi biodata atau memilih ESP32 Live.</div>
+      </div>
+
+      <div class="beat-strip">
+        <div class="beat-strip-title">
+          <span>Distribusi Detak AI (AAMI MIT-BIH)</span>
+          <span id="totalBeatsLbl">Total: 0 detak</span>
+        </div>
+        <div class="beat-pills" id="beatPills">
+          <div class="bp"><div class="k">N (Normal)</div><div class="v" id="cnt0">0</div><div class="p" id="pct0">0%</div></div>
+          <div class="bp abn" id="bp1"><div class="k">S (SVE)</div><div class="v" id="cnt1">0</div><div class="p" id="pct1">0%</div></div>
+          <div class="bp abn" id="bp2"><div class="k">V (PVC)</div><div class="v" id="cnt2">0</div><div class="p" id="pct2">0%</div></div>
+          <div class="bp abn" id="bp3"><div class="k">F (Fusion)</div><div class="v" id="cnt3">0</div><div class="p" id="pct3">0%</div></div>
+          <div class="bp abn" id="bp4"><div class="k">Q (Other)</div><div class="v" id="cnt4">0</div><div class="p" id="pct4">0%</div></div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Slide-over Drawer for Patient & Source Settings -->
+  <div class="drawer-backdrop" id="drawerBg" onclick="toggleDrawer()"></div>
+  <aside class="drawer" id="drawer">
+    <h2>
+      <span>Pengaturan &amp; Pasien</span>
+      <button onclick="toggleDrawer()">&#10005;</button>
+    </h2>
+
+    <h3>1. Sumber Sinyal</h3>
+    <label>Mode Input</label>
+    <select id="modeSelect">
+      <option value="sim">Mode Simulasi (MIT-BIH Real Beats)</option>
+      <option value="esp32">ESP32 Live (Wi-Fi ADS1292R)</option>
+    </select>
+
+    <div id="simBox">
+      <label>Skenario Simulasi Pasien</label>
+      <select id="simPreset">
+        <option value="normal">Pasien Normal (74 BPM, 16 RPM)</option>
+        <option value="waspada">Waspada — Takikardia + PVC (108 BPM, 22 RPM)</option>
+        <option value="kritis">Kritis — Aritmia Berat + Takipnea (136 BPM, 29 RPM)</option>
+      </select>
+    </div>
+
+    <div id="espBox" style="display:none;">
+      <label>IP ESP32</label>
+      <input id="espIp" value="192.168.4.1" placeholder="192.168.4.1" />
+    </div>
+
+    <h3>2. Biodata Pasien Puskesmas</h3>
+    <label>Nama Pasien</label>
+    <input id="pNama" placeholder="Contoh: Tn. Budi Santoso" />
+    <div class="row">
+      <div>
+        <label>No. Rekam Medis</label>
+        <input id="pRm" placeholder="RM-00124" />
+      </div>
+      <div>
+        <label>Umur (thn)</label>
+        <input id="pUmur" placeholder="54" />
+      </div>
+    </div>
+    <label>Keluhan Utama</label>
+    <input id="pKeluhan" placeholder="Dada berdebar / sesak / kontrol" />
+    <label>Durasi Skrining</label>
+    <select id="pDurasi">
+      <option value="30">30 Detik (Skrining Cepat)</option>
+      <option value="60">60 Detik (Skrining Standar)</option>
+    </select>
+
+    <div class="row" style="margin-top:16px;">
+      <button class="btn-start" onclick="startSession(); toggleDrawer();">&#9654; Mulai Skrining</button>
+      <button onclick="window.location='/api/export/csv'">Export CSV</button>
+    </div>
+  </aside>
+
+  <!-- Clean A4 Print / PDF Report Layout -->
+  <section class="print-only" id="printArea">
+    <div class="pr-head">
+      <div>
+        <h2 style="margin:0;">LEMBAR HASIL SKRINING AWAL EKG &amp; RESPIRASI</h2>
+        <div style="font-size:12px; color:#475569;">Sistem Bantu Skrining Puskesmas/Klinik &bull; ADS1292R + ESP32 + AI (MIT-BIH)</div>
+      </div>
+      <div style="text-align:right; font-size:12px;" id="prDate"></div>
+    </div>
+    <div id="prPatient" style="font-size:13px; margin-bottom:10px;"></div>
+    <div class="pr-grid">
+      <div class="pr-box"><div style="font-size:11px;color:#64748b;">Rata-rata Heart Rate</div><div style="font-size:24px;font-weight:700;" id="prHr">-- BPM</div></div>
+      <div class="pr-box"><div style="font-size:11px;color:#64748b;">Rata-rata Respirasi</div><div style="font-size:24px;font-weight:700;" id="prRr">-- RPM</div></div>
+      <div class="pr-box"><div style="font-size:11px;color:#64748b;">Detak Abnormal (AI)</div><div style="font-size:24px;font-weight:700;" id="prAbn">--%</div></div>
+    </div>
+    <div id="prTriage" class="pr-triage">
+      <h3 style="margin:0 0 4px;" id="prTriageTitle"></h3>
+      <div id="prTriageReasons" style="font-size:13px;"></div>
+      <div id="prTriageRec" style="font-size:13px; font-weight:700; margin-top:4px;"></div>
+    </div>
+    <img id="prEcgImg" style="width:100%; border:1px solid #cbd5e1; border-radius:6px; margin:8px 0;" />
+    <table class="pr-table">
+      <thead><tr><th>Kelas Detak (MIT-BIH AAMI)</th><th>Jumlah</th><th>Persentase</th></tr></thead>
+      <tbody id="prBeatTable"></tbody>
+    </table>
+    <p style="font-size:11px; color:#64748b; margin-top:14px;">
+      <strong>Disclaimer Klinis:</strong> Laporan ini merupakan hasil alat bantu skrining awal berbasis AI (decision support) dan bukan pengganti diagnosis resmi dokter. Konfirmasi klinis menggunakan EKG 12-lead tetap diperlukan.
+    </p>
+  </section>
+
+  <script>
+    const ecgTrace = new Array(500).fill(0);   // 4 seconds @ 125 Hz
+    const respTrace = new Array(240).fill(0);  // smooth respiration wave
+    let respPhase = 0;
+    let currentRpm = 16;
+    let lastSnapshot = null;
+
+    const ecgCanvas = document.getElementById('ecgCanvas');
+    const ecgCtx = ecgCanvas.getContext('2d');
+    const respCanvas = document.getElementById('respCanvas');
+    const respCtx = respCanvas.getContext('2d');
+
+    function resizeCanvases() {
+      for (const cv of [ecgCanvas, respCanvas]) {
+        const rect = cv.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        cv.width = Math.max(300, Math.floor(rect.width * dpr));
+        cv.height = Math.max(90, Math.floor(rect.height * dpr));
+      }
+      drawECG();
+      drawResp();
+    }
+    window.addEventListener('resize', resizeCanvases);
+
+    function toggleDrawer() {
+      document.getElementById('drawer').classList.toggle('open');
+      document.getElementById('drawerBg').classList.toggle('open');
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+    document.addEventListener('fullscreenchange', () => {
+      document.getElementById('btnFs').textContent = document.fullscreenElement ? '✕ Keluar Fullscreen' : '⛶ Layar Penuh';
+      setTimeout(resizeCanvases, 120);
+    });
+
+    document.getElementById('modeSelect').addEventListener('change', (e) => {
+      const isEsp = e.target.value === 'esp32';
+      document.getElementById('espBox').style.display = isEsp ? 'block' : 'none';
+      document.getElementById('simBox').style.display = isEsp ? 'none' : 'block';
+    });
+
+    function drawGrid(ctx, W, H, colorMinor, colorMajor) {
+      const step = Math.max(20, Math.round(H / 8));
+      ctx.lineWidth = 1;
+      for (let x = 0, i = 0; x < W; x += step, i++) {
+        ctx.strokeStyle = (i % 5 === 0) ? colorMajor : colorMinor;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      }
+      for (let y = 0, i = 0; y < H; y += step, i++) {
+        ctx.strokeStyle = (i % 5 === 0) ? colorMajor : colorMinor;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+    }
+
+    function drawECG() {
+      const W = ecgCanvas.width, H = ecgCanvas.height;
+      ecgCtx.fillStyle = '#070d1a';
+      ecgCtx.fillRect(0, 0, W, H);
+      drawGrid(ecgCtx, W, H, 'rgba(34,197,94,0.06)', 'rgba(34,197,94,0.14)');
+
+      let minV = Math.min(...ecgTrace), maxV = Math.max(...ecgTrace);
+      if (maxV - minV < 12) { minV -= 20; maxV += 20; }
+      const padTop = H * 0.16, padBot = H * 0.12;
+
+      ecgCtx.save();
+      ecgCtx.strokeStyle = '#22c55e';
+      ecgCtx.lineWidth = Math.max(2, (window.devicePixelRatio || 1) * 1.8);
+      ecgCtx.shadowColor = 'rgba(34, 197, 94, 0.55)';
+      ecgCtx.shadowBlur = 8;
+      ecgCtx.beginPath();
+      for (let i = 0; i < ecgTrace.length; i++) {
+        const x = (i / (ecgTrace.length - 1)) * W;
+        const norm = (ecgTrace[i] - minV) / (maxV - minV);
+        const y = H - padBot - norm * (H - padTop - padBot);
+        if (i === 0) ecgCtx.moveTo(x, y); else ecgCtx.lineTo(x, y);
+      }
+      ecgCtx.stroke();
+      ecgCtx.restore();
+    }
+
+    function drawResp() {
+      const W = respCanvas.width, H = respCanvas.height;
+      respCtx.fillStyle = '#070d1a';
+      respCtx.fillRect(0, 0, W, H);
+      drawGrid(respCtx, W, H, 'rgba(56,189,248,0.05)', 'rgba(56,189,248,0.12)');
+
+      const padTop = H * 0.28, padBot = H * 0.16;
+      respCtx.save();
+      respCtx.strokeStyle = '#38bdf8';
+      respCtx.lineWidth = Math.max(2, (window.devicePixelRatio || 1) * 1.8);
+      respCtx.shadowColor = 'rgba(56, 189, 248, 0.45)';
+      respCtx.shadowBlur = 6;
+      respCtx.beginPath();
+      for (let i = 0; i < respTrace.length; i++) {
+        const x = (i / (respTrace.length - 1)) * W;
+        const norm = (respTrace[i] + 1.1) / 2.2;
+        const y = H - padBot - norm * (H - padTop - padBot);
+        if (i === 0) respCtx.moveTo(x, y); else respCtx.lineTo(x, y);
+      }
+      respCtx.stroke();
+      respCtx.restore();
+    }
+
+    function pulseHeart() {
+      const el = document.getElementById('heartIcon');
+      el.classList.add('beat');
+      setTimeout(() => el.classList.remove('beat'), 140);
+    }
+
+    async function loadStatus() {
+      const r = await fetch('/api/status');
+      const d = await r.json();
+      const ecgTxt = d.model_loaded ? `ECG ${d.model_accuracy}%` : 'ECG Demo';
+      const riskTxt = d.risk_model_loaded ? ` • Risk AI ${d.risk_model_accuracy}%` : '';
+      document.getElementById('modelBadge').textContent = `AI Multimodal: ${ecgTxt}${riskTxt}`;
+    }
+
+    async function startSession() {
+      await fetch('/api/session/start', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          nama: document.getElementById('pNama').value || 'Pasien',
+          rm: document.getElementById('pRm').value || '-',
+          umur: document.getElementById('pUmur').value || '-',
+          keluhan: document.getElementById('pKeluhan').value || '-',
+          duration: parseInt(document.getElementById('pDurasi').value, 10),
+        }),
+      });
+    }
+
+    async function stopSession() {
+      await fetch('/api/session/stop', { method: 'POST' });
+    }
+
+    function printReport() {
+      if (lastSnapshot) {
+        const s = lastSnapshot.session;
+        const p = s.patient;
+        document.getElementById('prDate').textContent = new Date().toLocaleString('id-ID');
+        document.getElementById('prPatient').innerHTML =
+          `<strong>Nama:</strong> ${p.nama || '-'} &nbsp;|&nbsp; <strong>No. RM:</strong> ${p.rm || '-'} &nbsp;|&nbsp; <strong>Umur:</strong> ${p.umur || '-'} thn &nbsp;|&nbsp; <strong>Keluhan:</strong> ${p.keluhan || '-'}`;
+        document.getElementById('prHr').textContent = `${s.avg_hr || '--'} BPM`;
+        document.getElementById('prRr').textContent = `${s.avg_rpm || '--'} RPM`;
+        document.getElementById('prAbn').textContent = `${s.triage.abnormal_pct}%`;
+        const pt = document.getElementById('prTriage');
+        pt.className = `pr-triage ${s.triage.level}`;
+        document.getElementById('prTriageTitle').textContent = `TRIAGE: ${s.triage.level}`;
+        document.getElementById('prTriageReasons').textContent = 'Temuan: ' + s.triage.reasons.join('; ');
+        document.getElementById('prTriageRec').textContent = s.triage.recommendation;
+        document.getElementById('prEcgImg').src = ecgCanvas.toDataURL('image/png');
+        const total = Math.max(1, s.triage.total_beats);
+        document.getElementById('prBeatTable').innerHTML = Object.entries(s.beat_counts).map(([k, v]) =>
+          `<tr><td>${k}</td><td>${v}</td><td>${((v / total) * 100).toFixed(1)}%</td></tr>`
+        ).join('');
+      }
+      window.print();
+    }
+
+    async function poll() {
+      const mode = document.getElementById('modeSelect').value;
+      const ip = encodeURIComponent(document.getElementById('espIp').value);
+      const preset = document.getElementById('simPreset').value;
+      try {
+        const r = await fetch(`/api/poll?mode=${mode}&ip=${ip}&preset=${preset}`);
+        const d = await r.json();
+        lastSnapshot = d;
+
+        const cb = document.getElementById('connBadge');
+        cb.textContent = d.connected ? (mode === 'esp32' ? 'ESP32 Live' : 'Mode Simulasi') : 'ESP32 Offline';
+        cb.className = 'pill ' + (d.connected ? 'live' : 'offline');
+        document.getElementById('ecgStatusMeta').textContent = `25 mm/s • Notch 50 Hz • ${d.note}`;
+
+        // HR & RR Numerics
+        document.getElementById('valBpm').textContent = d.bpm > 0 ? d.bpm : '--';
+        document.getElementById('valRr').textContent = d.rr_ms > 0 ? `${d.rr_ms} ms` : '-- ms';
+        document.getElementById('valRpm').textContent = d.rpm > 0 ? d.rpm : '--';
+
+        const hrLbl = document.getElementById('hrZoneLabel');
+        if (d.bpm <= 0) { hrLbl.textContent = '--'; }
+        else if (d.bpm > 100) { hrLbl.textContent = 'TAKIKARDIA'; hrLbl.style.color = '#f87171'; }
+        else if (d.bpm < 60) { hrLbl.textContent = 'BRADIKARDIA'; hrLbl.style.color = '#fbbf24'; }
+        else { hrLbl.textContent = 'NORMAL'; hrLbl.style.color = '#22c55e'; }
+
+        const rrLbl = document.getElementById('rrZoneLabel');
+        const rrMeta = document.getElementById('respStatusMeta');
+        if (d.rpm <= 0) { rrLbl.textContent = '--'; rrMeta.textContent = 'Menunggu sinyal respirasi...'; }
+        else if (d.rpm > 20) { rrLbl.textContent = 'TAKIPNEA'; rrLbl.style.color = '#f87171'; rrMeta.textContent = `Laju napas cepat (${d.rpm} RPM)`; }
+        else if (d.rpm < 12) { rrLbl.textContent = 'BRADIPNEA'; rrLbl.style.color = '#fbbf24'; rrMeta.textContent = `Laju napas lambat (${d.rpm} RPM)`; }
+        else { rrLbl.textContent = 'NORMAL'; rrLbl.style.color = '#38bdf8'; rrMeta.textContent = `Pola napas normal (${d.rpm} RPM)`; }
+
+        if (d.last_beat) {
+          pulseHeart();
+          document.getElementById('valBeat').textContent = d.last_beat.label;
+          document.getElementById('valBeatConf').textContent = `${d.last_beat.confidence}%`;
+          const fill = document.getElementById('confFill');
+          fill.style.width = `${d.last_beat.confidence}%`;
+          fill.style.background = d.last_beat.class_id === 0 ? '#22c55e' : '#ef4444';
+        }
+
+        // Append ECG samples
+        for (const v of d.samples) {
+          ecgTrace.push(v);
+          if (ecgTrace.length > 500) ecgTrace.shift();
+        }
+        drawECG();
+
+        // Advance smooth Respiration wave synced to live RPM
+        currentRpm = d.rpm > 0 ? d.rpm : 0;
+        for (let i = 0; i < 6; i++) {
+          if (currentRpm > 0) {
+            respPhase += (2 * Math.PI * (currentRpm / 60.0)) * (0.2 / 6.0);
+            respTrace.push(Math.sin(respPhase) * 0.85 + Math.sin(respPhase * 2) * 0.12);
+          } else {
+            respTrace.push(0);
+          }
+          if (respTrace.length > 240) respTrace.shift();
+        }
+        drawResp();
+
+        // Session & Triage
+        const s = d.session;
+        const p = s.patient;
+        document.getElementById('topPatient').innerHTML = `Pasien: <strong>${p.nama || '-'}</strong> &bull; RM: ${p.rm || '-'}`;
+        document.getElementById('timerText').textContent = s.active
+          ? `Merekam: ${s.elapsed.toFixed(0)} / ${s.duration}s`
+          : (s.triage.total_beats > 0 ? `Selesai (${s.triage.total_beats} detak)` : `Siap (${document.getElementById('pDurasi').value}s)`);
+
+        const tb = document.getElementById('triageBox');
+        tb.className = `triage-strip ${s.triage.level}`;
+        const aiTag = s.triage.ai_risk_conf ? ` • AI Risk ${s.triage.ai_risk_conf}%` : '';
+        document.getElementById('triageTitle').textContent = `TRIAGE: ${s.triage.level} • HR ${s.avg_hr || '--'} • RR ${s.avg_rpm || '--'}${aiTag}`;
+        document.getElementById('valPrq').textContent = s.triage.prq > 0 ? s.triage.prq : '--';
+        document.getElementById('triageReasons').textContent = 'Temuan: ' + s.triage.reasons.join('; ');
+        document.getElementById('triageRec').textContent = s.triage.recommendation;
+
+        const total = s.triage.total_beats;
+        document.getElementById('totalBeatsLbl').textContent = `Total: ${total} detak (${s.triage.abnormal_pct}% abnormal)`;
+        const keys = ['N (Normal)', 'S (Supraventricular)', 'V (Ventricular / PVC)', 'F (Fusion)', 'Q (Unknown / Paced)'];
+        keys.forEach((k, idx) => {
+          const cnt = s.beat_counts[k] || 0;
+          document.getElementById(`cnt${idx}`).textContent = cnt;
+          document.getElementById(`pct${idx}`).textContent = total > 0 ? `${((cnt / total) * 100).toFixed(0)}%` : '0%';
+          const bpEl = document.getElementById(`bp${idx}`);
+          if (bpEl) bpEl.classList.toggle('has', cnt > 0);
+        });
+      } catch (e) {}
+    }
+
+    loadStatus();
+    resizeCanvases();
+    setInterval(poll, 200);
+  </script>
+</body>
+</html>
